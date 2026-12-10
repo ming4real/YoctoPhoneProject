@@ -1,0 +1,8 @@
+header:
+  version: 18
+  includes:
+    - kas/yoctophone.yaml
+
+machine: addison
+distro: yoctophone-ram
+target: addison-boot-image

@@ -1,0 +1,8 @@
+/.kas_shell_history
+/.vscode/
+/addison-working.dtb
+/addison-working.dts
+/build/
+/kas/local.yaml
+/layers/third-party/
+__pycache__/

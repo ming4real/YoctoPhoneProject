@@ -1,0 +1,30 @@
+From: Yoctophone BSP <yoctophone@localhost>
+Subject: [PATCH] clk: qcom: gcc-msm8953: keep the USB AXI branch enabled
+
+The USB30 master branch state machine requires the PCNOC USB3 AXI
+branch. The two gates share a rate source, but the master gate cannot
+reliably be enabled or disabled with the AXI gate off. The legacy DWC3
+glue can reach the master before the interface clock, and the unused
+clock pass can turn off the interface before a deferred probe runs.
+
+Keep the AXI branch enabled without changing the rate topology, as
+suggested in review of the proposed reparenting fix.
+
+Link: https://lkml.iu.edu/2310.2/10352.html
+Upstream-Status: Pending
+---
+diff --git a/drivers/clk/qcom/gcc-msm8953.c b/drivers/clk/qcom/gcc-msm8953.c
+--- a/drivers/clk/qcom/gcc-msm8953.c
++++ b/drivers/clk/qcom/gcc-msm8953.c
+@@ -3447,9 +3447,10 @@ static struct clk_branch gcc_pcnoc_usb3_axi_clk = {
+ 			.parent_hws = (const struct clk_hw*[]){
+ 				&usb30_master_clk_src.clkr.hw,
+ 			},
+ 			.num_parents = 1,
+ 			.ops = &clk_branch2_ops,
+-			.flags = CLK_SET_RATE_PARENT,
++			/* The USB30 master branch FSM requires this AXI branch. */
++			.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL,
+ 		}
+ 	}
+ };

@@ -1,0 +1,11 @@
+header:
+  version: 18
+  includes:
+    - kas/main.yaml
+
+repos:
+  meta-yoctophone-bsp:
+    path: layers/project/meta-yoctophone-bsp
+
+  meta-yoctophone-distro:
+    path: layers/project/meta-yoctophone-distro

@@ -1,0 +1,31 @@
+header:
+  version: 18
+
+# Wrynose source pins
+repos:
+  # BitBake Tools
+  bitbake:
+    url: https://git.openembedded.org/bitbake
+    # yocto-6.0.3
+    commit: fae9db3168dbff1b8c76fe9c6726a9687ff97514
+    path: layers/third-party/bitbake
+    layers:
+      # Bitbake is not a meta layer, it is only the tools
+      bitbake: disabled
+
+  openembedded-core:
+    url: https://git.openembedded.org/openembedded-core
+    commit: 1dc4b90903b014a610c753ce0cc65b343a17796b
+    path: layers/third-party/openembedded-core
+    layers:
+      meta:
+
+  meta-openembedded:
+    url: "https://github.com/openembedded/meta-openembedded.git"
+    commit: "e720cf76b3437f106682805e21e9dfcd0558d6ea"
+    path: "layers/third-party/meta-openembedded"
+    layers:
+      meta-oe:
+      meta-python:
+      meta-multimedia:
+      meta-networking:

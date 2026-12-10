@@ -1,0 +1,10 @@
+Yoctophone BSP
+==============
+
+This Wrynose layer selects the Addison kernel and device tree, configures
+console-only ramoops, and packages the mainline and downstream diagnostic
+Android boot images. It depends on OpenEmbedded-Core. The pinned project kas
+configurations also include meta-yoctophone-distro for the RAM userspace.
+
+See the repository README.md for the v0.1-bringup build and boot instructions
+and docs/adr-001-ram-boot-layer-boundary.md for the division between layers.

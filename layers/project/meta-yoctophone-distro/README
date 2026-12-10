@@ -1,0 +1,9 @@
+Yoctophone RAM userspace
+=======================
+
+This Wrynose layer depends on OpenEmbedded-Core. It builds the mainline
+BusyBox initramfs with a configfs USB ACM shell and the musl diagnostic
+initramfs with a legacy Android USB gadget shell and read-only pstore access.
+
+See the repository README.md for the pinned kas configurations and
+docs/adr-001-ram-boot-layer-boundary.md for the initramfs deployment handoff.

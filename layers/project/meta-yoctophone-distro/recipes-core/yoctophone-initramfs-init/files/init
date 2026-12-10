@@ -1,0 +1,62 @@
+#!/bin/sh
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+log() {
+    printf 'yoctophone: %s\n' "$*"
+    if [ -c /dev/kmsg ]; then
+        printf '<5>yoctophone: %s\n' "$*" > /dev/kmsg
+    fi
+}
+
+setup_acm() (
+    gadget=/sys/kernel/config/usb_gadget/yoctophone
+    mkdir "$gadget" && cd "$gadget" || return 1
+    # Linux USB gadget serial IDs, used for the tethered diagnostic console.
+    printf '0x0525\n' > idVendor &&
+        printf '0xa4a7\n' > idProduct &&
+        printf '0x0200\n' > bcdUSB &&
+        mkdir strings/0x409 configs/c.1 functions/acm.usb0 &&
+        printf 'Yoctophone RAM console\n' > strings/0x409/product &&
+        ln -s functions/acm.usb0 configs/c.1/ &&
+        printf '%s\n' "$1" > UDC
+)
+
+mount -t devtmpfs devtmpfs /dev || log "could not mount devtmpfs"
+log "initramfs entered"
+mount -t proc proc /proc || log "could not mount proc"
+mount -t sysfs sysfs /sys || log "could not mount sysfs"
+
+if mount -t configfs configfs /sys/kernel/config; then
+    log "waiting for a USB device controller"
+    for attempt in $(busybox seq 1 15); do
+        set -- /sys/class/udc/*
+        [ -e "$1" ] && break
+        sleep 1
+    done
+    if [ -e "$1" ]; then
+        if setup_acm "${1##*/}"; then
+            log "CDC ACM bound to ${1##*/}"
+        else
+            log "CDC ACM gadget setup failed"
+        fi
+    else
+        log "no USB device controller appeared"
+    fi
+else
+    log "could not mount configfs"
+fi
+
+if [ -c /dev/ttyGS0 ] && [ -n "$(cat /sys/kernel/config/usb_gadget/yoctophone/UDC 2>/dev/null)" ]; then
+    while :; do
+        busybox setsid -c /bin/sh -c 'printf "\nYoctophone RAM console\n"; exec /bin/sh -i' \
+            </dev/ttyGS0 >/dev/ttyGS0 2>&1
+        sleep 1
+    done
+fi
+
+log "USB shell unavailable, falling back to the kernel console"
+while :; do
+    busybox setsid busybox cttyhack /bin/sh -i </dev/console >/dev/console 2>&1
+    sleep 1
+done

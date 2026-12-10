@@ -1,0 +1,69 @@
+#!/bin/sh
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+log() {
+    printf 'yoctophone diagnostic: %s\n' "$*"
+    if [ -c /dev/kmsg ]; then
+        printf '<4>yoctophone diagnostic: %s\n' "$*" > /dev/kmsg
+    fi
+}
+
+stop() {
+    log "$*"
+    # Keep PID 1 alive for diagnostics, with no interactive shell.
+    while :; do sleep 60; done
+}
+
+check_storage() {
+    for node in /sys/class/mmc_host/* /sys/class/mtd/mtd* /sys/class/block/*; do
+        [ -e "$node" ] || continue
+        case "$node" in
+            /sys/class/block/ram[0-9]*) ;;
+            /sys/class/block/loop[0-9]*)
+                [ ! -e "$node/loop/backing_file" ] || stop "backed loop device $node"
+                ;;
+            *) stop "storage detected at $node" ;;
+        esac
+    done
+}
+
+mount -t tmpfs -o mode=0755,nosuid,noexec tmpfs /dev || stop "could not mount RAM /dev"
+mknod -m 0666 /dev/null c 1 3 || stop "could not create /dev/null"
+mknod -m 0600 /dev/kmsg c 1 11 || stop "could not create /dev/kmsg"
+log "initramfs entered"
+mount -t proc -o nosuid,nodev,noexec proc /proc || stop "could not mount proc"
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys || stop "could not mount sysfs"
+mount -t pstore -o ro,nosuid,nodev,noexec pstore /sys/fs/pstore || log "could not mount pstore"
+
+gadget=/sys/class/android_usb/android0
+log "waiting for the Android USB gadget"
+for attempt in $(busybox seq 1 15); do
+    [ -w "$gadget/f_acm/acm_transports" ] && break
+    sleep 1
+done
+check_storage
+[ -w "$gadget/f_acm/acm_transports" ] || stop "Android ACM function unavailable"
+printf '0\n' > "$gadget/enable" &&
+    printf '0525\n' > "$gadget/idVendor" &&
+    printf 'a4a7\n' > "$gadget/idProduct" &&
+    printf 'tty\n' > "$gadget/f_acm/acm_transports" &&
+    printf 'acm\n' > "$gadget/functions" &&
+    printf '1\n' > "$gadget/enable" || stop "could not enable legacy ACM"
+
+tty=/sys/class/tty/ttyGS0/dev
+for attempt in $(busybox seq 1 5); do
+    [ -r "$tty" ] && break
+    sleep 1
+done
+IFS=: read -r major minor < "$tty" || stop "ttyGS0 unavailable"
+mknod -m 0600 /dev/ttyGS0 c "$major" "$minor" || stop "could not create ttyGS0"
+mount -o remount,ro,nosuid,nodev,noexec /sys || stop "could not make sysfs read-only"
+log "legacy ACM ready"
+
+while :; do
+    check_storage
+    busybox setsid -c /bin/sh -c 'printf "\nYoctophone downstream diagnostic shell\n"; exec /bin/sh -i' \
+        </dev/ttyGS0 >/dev/ttyGS0 2>&1
+    sleep 1
+done
