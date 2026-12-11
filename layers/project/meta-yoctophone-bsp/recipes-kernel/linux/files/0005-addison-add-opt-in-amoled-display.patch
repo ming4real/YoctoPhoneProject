@@ -1,0 +1,870 @@
+From: Yoctophone BSP <yoctophone@localhost>
+Subject: [PATCH] drm: add an opt-in Motorola Addison AMOLED display path
+
+Use the MSM8953 MDP5 and single DSI0 pipeline with the Motorola
+command-mode panel and a panel-controlled PMI8950 bias profile.
+Power the panel through the normal DRM modeset callbacks.
+
+Upstream-Status: Inappropriate [Addison bench bring-up]
+---
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+index 6fd9734..8a7077b 100644
+--- a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
++++ b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+@@ -128,3 +128,84 @@
+ 	dr_mode = "peripheral";
+ 	/delete-node/ ports;
+ };
++
++&rpm_requests {
++	regulators {
++		pm8953_l6: l6 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++		};
++	};
++};
++
++&pmi8950_labibb {
++	compatible = "motorola,addison-amoled-bias";
++	regulator-name = "addison-panel-bias-arm";
++	interrupt-parent = <&spmi_bus>;
++	interrupts = <0x3 0xdc 2 IRQ_TYPE_EDGE_RISING>,
++		     <0x3 0xde 1 IRQ_TYPE_EDGE_RISING>,
++		     <0x3 0xd8 2 IRQ_TYPE_EDGE_RISING>;
++	interrupt-names = "ibb-short", "lab-short", "avdd-short";
++	pinctrl-names = "protection";
++	pinctrl-0 = <&avdd_protection>;
++
++	/delete-node/ ibb;
++	/delete-node/ lab;
++};
++
++&pmi8950_mpps {
++	avdd_protection: avdd-protection-state {
++		pins = "mpp3";
++		function = "digital";
++		power-source = <0>;
++		qcom,dtest = <2>;
++		output-low;
++	};
++};
++
++&tlmm {
++	panel_te: panel-te-state {
++		pins = "gpio24";
++		function = "mdp_vsync";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
++};
++
++&mdss {
++	status = "okay";
++};
++
++&mdss_dsi0 {
++	vdda-supply = <&pm8953_s3>;
++	vddio-supply = <&pm8953_l6>;
++	status = "okay";
++
++	panel@0 {
++		compatible = "motorola,addison-smd549";
++		reg = <0>;
++		reset-gpios = <&tlmm 61 GPIO_ACTIVE_LOW>;
++		vci-enable-gpios = <&tlmm 32 GPIO_ACTIVE_HIGH>;
++		vio-enable-gpios = <&tlmm 33 GPIO_ACTIVE_HIGH>;
++		vio-supply = <&pm8953_l6>;
++		bias-supply = <&pmi8950_labibb>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&panel_te>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&mdss_dsi0_out>;
++			};
++		};
++	};
++};
++
++&mdss_dsi0_out {
++	data-lanes = <0 1 2 3>;
++	remote-endpoint = <&panel_in>;
++};
++
++&mdss_dsi0_phy {
++	vcca-supply = <&pm8953_l3>;
++	status = "okay";
++};
+diff --git a/arch/arm64/boot/dts/qcom/pmi8950.dtsi b/arch/arm64/boot/dts/qcom/pmi8950.dtsi
+index 3d3b1cd..5f6d44d 100644
+--- a/arch/arm64/boot/dts/qcom/pmi8950.dtsi
++++ b/arch/arm64/boot/dts/qcom/pmi8950.dtsi
+@@ -84,7 +84,7 @@
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+ 
+-		labibb {
++		pmi8950_labibb: labibb {
+ 			compatible = "qcom,pmi8950-lab-ibb",
+ 				     "qcom,pmi8998-lab-ibb";
+ 
+diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
+index 967265e..a93a856 100644
+--- a/drivers/gpu/drm/panel/Kconfig
++++ b/drivers/gpu/drm/panel/Kconfig
+@@ -1171,4 +1171,13 @@ config DRM_PANEL_XINPENG_XPP055C272
+ 	  Say Y here if you want to enable support for the Xinpeng
+ 	  XPP055C272 controller for 720x1280 LCD panels with MIPI/RGB/SPI
+ 	  system interfaces.
++config DRM_PANEL_MOTOROLA_ADDISON
++	tristate "Motorola Addison SMD 549 AMOLED panel"
++	depends on DRM_MIPI_DSI
++	depends on GPIOLIB && REGULATOR
++	help
++	  Enable the command-mode Samsung Display panel used by the
++	  Motorola Moto Z Play. Its external PMIC supplies are controlled
++	  by the panel.
++
+ endmenu
+diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
+index 3615a76..2a206e5 100644
+--- a/drivers/gpu/drm/panel/Makefile
++++ b/drivers/gpu/drm/panel/Makefile
+@@ -116,3 +116,4 @@ obj-$(CONFIG_DRM_PANEL_VISIONOX_VTDR6130) += panel-visionox-vtdr6130.o
+ obj-$(CONFIG_DRM_PANEL_VISIONOX_R66451) += panel-visionox-r66451.o
+ obj-$(CONFIG_DRM_PANEL_WIDECHIPS_WS2401) += panel-widechips-ws2401.o
+ obj-$(CONFIG_DRM_PANEL_XINPENG_XPP055C272) += panel-xinpeng-xpp055c272.o
++obj-$(CONFIG_DRM_PANEL_MOTOROLA_ADDISON) += panel-motorola-addison.o
+diff --git a/drivers/gpu/drm/panel/panel-motorola-addison.c b/drivers/gpu/drm/panel/panel-motorola-addison.c
+new file mode 100644
+index 0000000..bd59975
+--- /dev/null
++++ b/drivers/gpu/drm/panel/panel-motorola-addison.c
+@@ -0,0 +1,364 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Motorola Moto Z Play Samsung Display SMD 549 command-mode OLED. */
++
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/regulator/consumer.h>
++#include <video/mipi_display.h>
++
++struct addison_panel {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct gpio_desc *reset, *vci_enable, *vio_enable;
++	struct regulator *vio, *bias;
++	bool bias_armed;
++	bool vio_held;
++	bool logic_on;
++	bool inherited_power;
++	bool reset_released;
++	bool shutdown_failed;
++};
++
++static inline struct addison_panel *to_addison(struct drm_panel *panel)
++{
++	return container_of(panel, struct addison_panel, panel);
++}
++
++static int addison_prepare(struct drm_panel *panel)
++{
++	struct addison_panel *ctx = to_addison(panel);
++	int vci, vio, ret;
++
++	if (ctx->logic_on || ctx->bias_armed || ctx->vio_held)
++		return -EBUSY;
++
++	/* Fastboot may hand off the panel with both logic gates enabled. */
++	vci = gpiod_get_value_cansleep(ctx->vci_enable);
++	if (vci < 0)
++		return dev_err_probe(&ctx->dsi->dev, vci, "reading VCI gate failed\n");
++	vio = gpiod_get_value_cansleep(ctx->vio_enable);
++	if (vio < 0)
++		return dev_err_probe(&ctx->dsi->dev, vio, "reading VIO gate failed\n");
++	if (vci != vio)
++		return dev_err_probe(&ctx->dsi->dev, -EBUSY,
++				     "unequal firmware logic gates (VCI=%d VIO=%d)\n",
++				     vci, vio);
++	ctx->inherited_power = vci;
++
++	if (!ctx->inherited_power) {
++		ret = gpiod_direction_output(ctx->reset, 1);
++		if (ret)
++			return ret;
++		ret = gpiod_direction_output(ctx->vci_enable, 0);
++		if (ret)
++			return ret;
++		ret = gpiod_direction_output(ctx->vio_enable, 0);
++		if (ret)
++			return ret;
++	}
++
++	ret = regulator_enable(ctx->bias);
++	if (ret)
++		return dev_err_probe(&ctx->dsi->dev, ret, "bias arm failed\n");
++	ctx->bias_armed = true;
++
++	if (!ctx->inherited_power) {
++		gpiod_set_value_cansleep(ctx->vci_enable, 1);
++		usleep_range(1300, 1500); /* Switch startup + 1 ms panel delay */
++	}
++
++	ret = regulator_enable(ctx->vio);
++	if (ret) {
++		if (!ctx->inherited_power) {
++			gpiod_set_value_cansleep(ctx->vci_enable, 0);
++			usleep_range(1000, 1200);
++		}
++		if (!regulator_disable(ctx->bias))
++			ctx->bias_armed = false;
++		return dev_err_probe(&ctx->dsi->dev, ret, "VIO enable failed\n");
++	}
++
++	ctx->vio_held = true;
++	if (!ctx->inherited_power) {
++		gpiod_set_value_cansleep(ctx->vio_enable, 1);
++		usleep_range(3300, 3500); /* Switch startup + 3 ms panel delay */
++	}
++	ctx->logic_on = true;
++
++	return 0;
++}
++
++static int addison_bias_ready(struct addison_panel *ctx)
++{
++	unsigned int flags;
++	int ret;
++
++	ret = regulator_get_error_flags(ctx->bias, &flags);
++	if (ret)
++		return ret;
++	if (flags & ~REGULATOR_ERROR_UNDER_VOLTAGE)
++		return -EIO;
++	return !flags;
++}
++
++static int addison_display_off(struct addison_panel *ctx)
++{
++	int off, sleep;
++
++	if (!ctx->reset_released)
++		return 0;
++
++	/* Still try Sleep In when Display Off fails. */
++	off = mipi_dsi_dcs_set_display_off(ctx->dsi);
++	msleep(35);
++	sleep = mipi_dsi_dcs_enter_sleep_mode(ctx->dsi);
++	msleep(150);
++	gpiod_set_value_cansleep(ctx->reset, 1);
++	ctx->reset_released = false;
++	ctx->shutdown_failed = off || sleep;
++
++	return off ?: sleep;
++}
++
++static int addison_enable(struct drm_panel *panel)
++{
++	struct addison_panel *ctx = to_addison(panel);
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	int ret, ready;
++
++	if (!ctx->logic_on || !ctx->bias_armed || ctx->shutdown_failed)
++		return -EIO;
++
++	if (ctx->inherited_power) {
++		ready = addison_bias_ready(ctx);
++		if (ready < 0)
++			return dev_err_probe(&ctx->dsi->dev, ready,
++					     "inherited bias fault\n");
++		if (ready) {
++			/* The bootloader already brought the panel out of reset. */
++			ctx->reset_released = true;
++			ret = mipi_dsi_dcs_set_tear_on(ctx->dsi,
++						       MIPI_DSI_DCS_TEAR_MODE_VBLANK);
++			if (ret)
++				goto failed;
++			dev_info(&ctx->dsi->dev, "using firmware panel power\n");
++			goto brightness;
++		}
++
++		/* Both logic gates are up, but the panel must be started. */
++		ret = gpiod_direction_output(ctx->reset, 1);
++		if (ret)
++			return ret;
++		usleep_range(11000, 12000);
++	}
++
++	/* The MSM DSI bridge has established LP-11 since panel prepare. */
++	gpiod_set_value_cansleep(ctx->reset, 0);
++	ctx->reset_released = true;
++	usleep_range(11000, 12000);
++
++	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x35, 0x00);
++	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xfc, 0x5a, 0x5a);
++	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xf4, 0x00, 0x01);
++	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xfc, 0xa5, 0xa5);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x51, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x55, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x57, 0x40);
++	mipi_dsi_msleep(&dsi_ctx, 80);
++	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
++
++	ret = dsi_ctx.accum_err;
++	if (ret)
++		goto failed;
++
++	ret = read_poll_timeout(addison_bias_ready, ready, ready != 0,
++				1000, 100000, false, ctx);
++	if (ready < 0)
++		ret = ready;
++	if (ret)
++		goto failed;
++
++brightness:
++	/* Motorola uses a one-byte brightness parameter in HS mode. */
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	ret = mipi_dsi_dcs_write(ctx->dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
++				 (const u8[]){ 32 }, 1);
++	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++	if (ret < 0)
++		goto failed;
++
++	return 0;
++
++failed:
++	addison_display_off(ctx);
++	return dev_err_probe(&ctx->dsi->dev, ret, "panel enable failed\n");
++}
++
++static int addison_disable(struct drm_panel *panel)
++{
++	struct addison_panel *ctx = to_addison(panel);
++	int ret;
++
++	ret = addison_display_off(ctx);
++	if (ret)
++		dev_warn(&ctx->dsi->dev, "display sleep failed: %d\n", ret);
++
++	/* Reset was asserted even on a transfer error. Finish unprepare. */
++	return 0;
++}
++
++static int addison_unprepare(struct drm_panel *panel)
++{
++	struct addison_panel *ctx = to_addison(panel);
++	int ret;
++
++	/* There is no usable AVDD-off indication after a failed DSI stop. */
++	if (ctx->shutdown_failed)
++		return dev_err_probe(&ctx->dsi->dev, -EIO,
++				     "sleep unconfirmed, retaining logic power\n");
++
++	if (ctx->bias_armed) {
++		ret = regulator_disable(ctx->bias);
++		if (ret) {
++			ctx->shutdown_failed = true;
++			return dev_err_probe(&ctx->dsi->dev, ret,
++					     "bias still active, retaining logic power\n");
++		}
++		ctx->bias_armed = false;
++	}
++
++	if (ctx->logic_on) {
++		/* Motorola's delay from reset assertion to VIO gate off. */
++		usleep_range(11000, 12000);
++		gpiod_set_value_cansleep(ctx->vio_enable, 0);
++		usleep_range(1000, 1200);
++		gpiod_set_value_cansleep(ctx->vci_enable, 0);
++		usleep_range(1000, 1200);
++		ctx->logic_on = false;
++	}
++
++	if (ctx->vio_held) {
++		ret = regulator_disable(ctx->vio);
++		if (ret)
++			return ret;
++		ctx->vio_held = false;
++	}
++
++	return 0;
++}
++
++static const struct drm_display_mode addison_mode = {
++	.clock = 135675,
++	.hdisplay = 1080,
++	.hsync_start = 1124,
++	.hsync_end = 1136,
++	.htotal = 1168,
++	.vdisplay = 1920,
++	.vsync_start = 1929,
++	.vsync_end = 1933,
++	.vtotal = 1936,
++	.width_mm = 68,
++	.height_mm = 121,
++};
++
++static int addison_get_modes(struct drm_panel *panel,
++			    struct drm_connector *connector)
++{
++	struct drm_display_mode *mode;
++
++	mode = drm_mode_duplicate(connector->dev, &addison_mode);
++	if (!mode)
++		return -ENOMEM;
++	drm_mode_set_name(mode);
++	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
++	drm_mode_probed_add(connector, mode);
++	connector->display_info.width_mm = mode->width_mm;
++	connector->display_info.height_mm = mode->height_mm;
++
++	return 1;
++}
++
++static const struct drm_panel_funcs addison_funcs = {
++	.prepare = addison_prepare,
++	.enable = addison_enable,
++	.disable = addison_disable,
++	.unprepare = addison_unprepare,
++	.get_modes = addison_get_modes,
++};
++
++static int addison_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct addison_panel *ctx;
++	int ret;
++
++	ctx = devm_drm_panel_alloc(dev, struct addison_panel, panel,
++				   &addison_funcs, DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
++
++	ctx->dsi = dsi;
++	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
++	if (IS_ERR(ctx->reset))
++		return dev_err_probe(dev, PTR_ERR(ctx->reset), "missing reset\n");
++	ctx->vci_enable = devm_gpiod_get(dev, "vci-enable", GPIOD_ASIS);
++	if (IS_ERR(ctx->vci_enable))
++		return dev_err_probe(dev, PTR_ERR(ctx->vci_enable), "missing VCI gate\n");
++	ctx->vio_enable = devm_gpiod_get(dev, "vio-enable", GPIOD_ASIS);
++	if (IS_ERR(ctx->vio_enable))
++		return dev_err_probe(dev, PTR_ERR(ctx->vio_enable), "missing VIO gate\n");
++	ctx->vio = devm_regulator_get(dev, "vio");
++	if (IS_ERR(ctx->vio))
++		return dev_err_probe(dev, PTR_ERR(ctx->vio), "missing VIO supply\n");
++	ctx->bias = devm_regulator_get(dev, "bias");
++	if (IS_ERR(ctx->bias))
++		return dev_err_probe(dev, PTR_ERR(ctx->bias), "missing bias supply\n");
++
++	dsi->lanes = 4;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_LPM | MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	mipi_dsi_set_drvdata(dsi, ctx);
++
++	drm_panel_add(&ctx->panel);
++	ret = mipi_dsi_attach(dsi);
++	if (ret)
++		drm_panel_remove(&ctx->panel);
++
++	return ret;
++}
++
++static void addison_remove(struct mipi_dsi_device *dsi)
++{
++	struct addison_panel *ctx = mipi_dsi_get_drvdata(dsi);
++
++	drm_panel_disable(&ctx->panel);
++	drm_panel_unprepare(&ctx->panel);
++	mipi_dsi_detach(dsi);
++	drm_panel_remove(&ctx->panel);
++}
++
++static const struct of_device_id addison_of_match[] = {
++	{ .compatible = "motorola,addison-smd549" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, addison_of_match);
++
++static struct mipi_dsi_driver addison_driver = {
++	.probe = addison_probe,
++	.remove = addison_remove,
++	.driver = {
++		.name = "panel-motorola-addison",
++		.of_match_table = addison_of_match,
++	},
++};
++module_mipi_dsi_driver(addison_driver);
++MODULE_LICENSE("GPL");
+diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
+index d84f3d0..546db08 100644
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1808,6 +1808,13 @@ config REGULATOR_WM8994
+ 	  This driver provides support for the voltage regulators on the
+ 	  WM8994 CODEC.
+ 
++config REGULATOR_QCOM_PMI8950_AMOLED
++	tristate "PMI8950 panel-controlled AMOLED bias"
++	depends on MFD_SPMI_PMIC && PINCTRL
++	help
++	  Arm the paired LAB/IBB and AVDD protection profile for the
++	  Motorola Moto Z Play with panel-controlled ELON signals.
++
+ config REGULATOR_QCOM_LABIBB
+ 	tristate "QCOM LAB/IBB regulator support"
+ 	depends on SPMI || COMPILE_TEST
+diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
+index b310137..7177161 100644
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -212,3 +212,4 @@ obj-$(CONFIG_REGULATOR_WM8400) += wm8400-regulator.o
+ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
+ 
+ ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
++obj-$(CONFIG_REGULATOR_QCOM_PMI8950_AMOLED) += qcom-pmi8950-amoled.o
+diff --git a/drivers/regulator/qcom-pmi8950-amoled.c b/drivers/regulator/qcom-pmi8950-amoled.c
+new file mode 100644
+index 0000000..cd76399
+--- /dev/null
++++ b/drivers/regulator/qcom-pmi8950-amoled.c
+@@ -0,0 +1,329 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Panel-controlled PMI8950 display bias for the Moto Z Play. */
++#include <linux/bitfield.h>
++#include <linux/bits.h>
++#include <linux/interrupt.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/platform_device.h>
++#include <linux/regmap.h>
++#include <linux/regulator/driver.h>
++#include <linux/regulator/of_regulator.h>
++
++#define AVDD 0xd800
++#define IBB  0xdc00
++#define LAB  0xde00
++#define STATUS 0x08
++#define AMOLED_SELECT 0x44
++#define ENABLE_CTL 0x46
++#define SEC_ACCESS 0xd0
++#define SEC_UNLOCK 0xa5
++#define MODULE_EN BIT(7)
++#define SWIRE_RDY BIT(6)
++#define VREG_OK BIT(7)
++#define AVDD_FAULTS GENMASK(2, 0)
++#define AVDD_TRIM_VALID BIT(4)
++
++struct pmi8950_setting {
++	unsigned int base;
++	unsigned int offset;
++	unsigned int mask;
++	unsigned int value;
++	bool protected;
++};
++
++/*
++ * Board profile derived from Motorola's qpnp-labibb and qpnp-wled AMOLED
++ * paths and the Addison stock DT. Unrelated register fields are preserved.
++ * Voltage override stays disabled on LAB/IBB so the panel owns selection.
++ */
++static const struct pmi8950_setting addison_settings[] = {
++	{ IBB, AMOLED_SELECT, BIT(7), BIT(7), true },
++	{ IBB, 0x58, 0xf7, 0xf7, true }, /* LAB good, 8 ms delays, discharge */
++	{ IBB, 0x47, 0x81, 0x80 }, /* Full pull-down */
++	{ IBB, 0x48, 0x0f, 0x07 }, /* 1480 kHz */
++	{ IBB, 0x4b, 0xff, 0xbf, true }, /* 1550 mA, 16 cycle debounce */
++	{ IBB, 0x50, 0x85, 0x85 }, /* Pulse skipping */
++	{ IBB, 0x61, 0x07, 0x00 }, /* Pulse-skipping current limit */
++	{ IBB, 0x5f, 0x03, 0x02 }, /* 32 kOhm */
++	{ IBB, 0x41, 0xbf, 0 },
++	{ IBB, 0x56, 0x47, 0x43, true }, /* AMOLED gate timing */
++	{ IBB, 0x57, BIT(0), BIT(0), true },
++	{ IBB, 0x60, BIT(4), BIT(4) }, /* Faster PFET off */
++	{ IBB, 0x45, BIT(7), BIT(7) }, /* Module ready */
++	{ LAB, AMOLED_SELECT, BIT(7), BIT(7), true },
++	{ LAB, 0x47, 0x03, 0x01 }, /* Full pull-down, enabled */
++	{ LAB, 0x48, 0x0f, 0x06 }, /* 1600 kHz */
++	{ LAB, 0x4b, 0x87, 0x83 }, /* 800 mA current limit */
++	{ LAB, 0x50, 0x83, 0x82 }, /* Pulse skipping at 40 mA */
++	{ LAB, 0x53, 0x3f, 0x3f }, /* Both slew controls, full FET size */
++	{ LAB, 0x41, 0x8f, 0 },
++	{ LAB, 0x5f, 0x03, 0x03 }, /* 800 us soft start */
++	{ LAB, 0x5e, 0x07, 0x03 }, /* 500 us precharge selector */
++	{ LAB, 0x4c, 0x03, 0x02 }, /* 1.5x current sense */
++	{ LAB, 0x49, BIT(7), BIT(7), true }, /* Coupled LAB/IBB */
++	{ AVDD, AMOLED_SELECT, BIT(7), BIT(7), true },
++	{ AVDD, 0x48, 0x07, 0 }, /* Automatic feedback */
++	{ AVDD, 0x49, 0x0f, 0x02 }, /* 350 mV feedback reference */
++	{ AVDD, 0x4b, 0x03, 0 }, /* Motorola's 26 ns duty selector */
++	{ AVDD, 0x4c, 0x8f, 0x8b }, /* 800 kHz override */
++	{ AVDD, 0x53, 0xff, 0 }, /* AMOLED soft-start ramp */
++	{ AVDD, 0x5b, 0x87, 0x83 }, /* 550 mV pulse-skip reference */
++	{ AVDD, 0x5a, BIT(7), BIT(7) },
++	{ AVDD, 0x55, 0x8f, 0x8f }, /* 320 kOhm loop compensation */
++	{ AVDD, 0x56, 0x8f, 0x81 }, /* Addison loop gain */
++	{ AVDD, 0xe5, BIT(0), BIT(0), true },
++	{ AVDD, 0x5e, 0x8e, 0x8a }, /* Short protection and discharge */
++	{ AVDD, 0xe2, 0xff, 0x09, true }, /* External PFET on DTEST2 */
++};
++
++struct pmi8950_amoled {
++	struct regmap *map;
++	struct pinctrl *pinctrl;
++	struct pinctrl_state *protection;
++	bool armed;
++	bool fault;
++};
++
++static int pmi8950_outputs_off(struct pmi8950_amoled *bias)
++{
++	unsigned int lab, ibb, avdd;
++	int ret;
++
++	ret = regmap_read(bias->map, LAB + STATUS, &lab);
++	if (ret)
++		return ret;
++	ret = regmap_read(bias->map, IBB + STATUS, &ibb);
++	if (ret)
++		return ret;
++	ret = regmap_read(bias->map, AVDD + ENABLE_CTL, &avdd);
++	if (ret)
++		return ret;
++
++	/* The WLED software-enable bit is a veto, not AVDD power-good. */
++	return !(((lab | ibb) & VREG_OK) || (avdd & MODULE_EN));
++}
++
++static int pmi8950_amoled_enable(struct regulator_dev *rdev)
++{
++	struct pmi8950_amoled *bias = rdev_get_drvdata(rdev);
++	unsigned int trim, lab, ibb, limit;
++	int off, ret;
++	size_t i;
++
++	if (READ_ONCE(bias->fault))
++		return -EIO;
++	off = pmi8950_outputs_off(bias);
++	if (off < 0)
++		return off;
++	ret = regmap_read(bias->map, LAB + ENABLE_CTL, &lab);
++	if (ret)
++		return ret;
++	ret = regmap_read(bias->map, IBB + ENABLE_CTL, &ibb);
++	if (ret)
++		return ret;
++	if ((lab | ibb) & MODULE_EN)
++		return -EBUSY;
++
++	/* As in the downstream splash handoff, keep live S-Wire settings. */
++	if (!off) {
++		if (!(ibb & SWIRE_RDY))
++			return -EBUSY;
++		bias->armed = true;
++		return 0;
++	}
++
++	ret = regmap_update_bits(bias->map, IBB + ENABLE_CTL, SWIRE_RDY, 0);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(addison_settings); i++) {
++		const struct pmi8950_setting *s = &addison_settings[i];
++		unsigned int value;
++
++		if (s->protected) {
++			ret = regmap_read(bias->map, s->base + s->offset, &value);
++			if (ret)
++				return ret;
++			value = (value & ~s->mask) | s->value;
++			ret = regmap_write(bias->map, s->base + SEC_ACCESS,
++					   SEC_UNLOCK);
++			if (!ret)
++				ret = regmap_write(bias->map, s->base + s->offset,
++						   value);
++		} else {
++			ret = regmap_update_bits(bias->map, s->base + s->offset,
++						 s->mask, s->value);
++		}
++		if (ret)
++			return ret;
++	}
++
++	/* 7.6 V vendor fallback uses OVP selector zero and no trim delta. */
++	ret = regmap_read(bias->map, AVDD + 0xdf, &trim);
++	if (ret)
++		return ret;
++	if (!(trim & AVDD_TRIM_VALID)) {
++		ret = regmap_update_bits(bias->map, AVDD + 0x4d, 0x03, 0);
++		if (ret)
++			return ret;
++	}
++	ret = regmap_read(bias->map, AVDD + 0x4e, &limit);
++	if (ret)
++		return ret;
++	/* Vendor 980 mA selector, preserving an identical inherited setting. */
++	if ((limit & 0x07) != 3) {
++		ret = regmap_update_bits(bias->map, AVDD + 0x4e, 0x87, 0x83);
++		if (ret)
++			return ret;
++	}
++
++	ret = pinctrl_select_state(bias->pinctrl, bias->protection);
++	if (ret)
++		return ret;
++	if (READ_ONCE(bias->fault))
++		return -EIO;
++
++	ret = regmap_update_bits(bias->map, IBB + ENABLE_CTL,
++				 MODULE_EN | SWIRE_RDY, SWIRE_RDY);
++	if (!ret)
++		bias->armed = true;
++	return ret;
++}
++
++static int pmi8950_amoled_disable(struct regulator_dev *rdev)
++{
++	struct pmi8950_amoled *bias = rdev_get_drvdata(rdev);
++	int off, ret;
++
++	/* Leave logic power available if the panel has not released its bias. */
++	ret = read_poll_timeout(pmi8950_outputs_off, off, off != 0, 1000, 100000,
++				false, bias);
++	if (off < 0)
++		return off;
++	if (ret)
++		return ret;
++
++	ret = regmap_update_bits(bias->map, IBB + ENABLE_CTL, SWIRE_RDY, 0);
++	if (!ret)
++		bias->armed = false;
++	return ret;
++}
++
++static int pmi8950_amoled_is_enabled(struct regulator_dev *rdev)
++{
++	struct pmi8950_amoled *bias = rdev_get_drvdata(rdev);
++
++	return bias->armed;
++}
++
++static int pmi8950_amoled_get_error_flags(struct regulator_dev *rdev,
++					unsigned int *flags)
++{
++	struct pmi8950_amoled *bias = rdev_get_drvdata(rdev);
++	unsigned int lab, ibb, avdd;
++	int ret;
++
++	ret = regmap_read(bias->map, LAB + STATUS, &lab);
++	if (ret)
++		return ret;
++	ret = regmap_read(bias->map, IBB + STATUS, &ibb);
++	if (ret)
++		return ret;
++	ret = regmap_read(bias->map, AVDD + STATUS, &avdd);
++	if (ret)
++		return ret;
++
++	*flags = 0;
++	if (!(lab & ibb & VREG_OK))
++		*flags |= REGULATOR_ERROR_UNDER_VOLTAGE;
++	if ((avdd & AVDD_FAULTS) || READ_ONCE(bias->fault))
++		*flags |= REGULATOR_ERROR_FAIL;
++	return 0;
++}
++
++static const struct regulator_ops pmi8950_amoled_ops = {
++	.enable = pmi8950_amoled_enable,
++	.disable = pmi8950_amoled_disable,
++	.is_enabled = pmi8950_amoled_is_enabled,
++	.get_error_flags = pmi8950_amoled_get_error_flags,
++};
++
++static const struct regulator_desc pmi8950_amoled_desc = {
++	.name = "pmi8950-amoled-bias",
++	.owner = THIS_MODULE,
++	.type = REGULATOR_VOLTAGE,
++	.ops = &pmi8950_amoled_ops,
++};
++
++static irqreturn_t pmi8950_amoled_short(int irq, void *data)
++{
++	struct pmi8950_amoled *bias = data;
++
++	/* Allow the PMIC to protect the hardware. Never retry a latched short. */
++	WRITE_ONCE(bias->fault, true);
++	return IRQ_HANDLED;
++}
++
++static int pmi8950_amoled_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct regulator_config cfg = {};
++	struct pmi8950_amoled *bias;
++	struct regulator_dev *rdev;
++	static const char * const shorts[] = { "ibb-short", "lab-short", "avdd-short" };
++	int i, irq, ret;
++
++	bias = devm_kzalloc(dev, sizeof(*bias), GFP_KERNEL);
++	if (!bias)
++		return -ENOMEM;
++	bias->map = dev_get_regmap(dev->parent, NULL);
++	if (!bias->map)
++		return -ENODEV;
++
++	bias->pinctrl = devm_pinctrl_get(dev);
++	if (IS_ERR(bias->pinctrl))
++		return dev_err_probe(dev, PTR_ERR(bias->pinctrl), "missing pinctrl\n");
++	bias->protection = pinctrl_lookup_state(bias->pinctrl, "protection");
++	if (IS_ERR(bias->protection))
++		return dev_err_probe(dev, PTR_ERR(bias->protection), "missing PFET route\n");
++
++	for (i = 0; i < ARRAY_SIZE(shorts); i++) {
++		irq = platform_get_irq_byname(pdev, shorts[i]);
++		if (irq < 0)
++			return irq;
++		ret = devm_request_threaded_irq(dev, irq, NULL, pmi8950_amoled_short,
++						IRQF_ONESHOT, dev_name(dev), bias);
++		if (ret)
++			return ret;
++	}
++
++	cfg.dev = dev;
++	cfg.driver_data = bias;
++	cfg.regmap = bias->map;
++	cfg.of_node = dev->of_node;
++	cfg.init_data = of_get_regulator_init_data(dev, dev->of_node,
++						  &pmi8950_amoled_desc);
++	if (!cfg.init_data)
++		return -EINVAL;
++	rdev = devm_regulator_register(dev, &pmi8950_amoled_desc, &cfg);
++	return PTR_ERR_OR_ZERO(rdev);
++}
++
++static const struct of_device_id pmi8950_amoled_of_match[] = {
++	{ .compatible = "motorola,addison-amoled-bias" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, pmi8950_amoled_of_match);
++
++static struct platform_driver pmi8950_amoled_driver = {
++	.probe = pmi8950_amoled_probe,
++	.driver = {
++		.name = "pmi8950-amoled",
++		.of_match_table = pmi8950_amoled_of_match,
++	},
++};
++module_platform_driver(pmi8950_amoled_driver);
++MODULE_LICENSE("GPL");

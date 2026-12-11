@@ -21,3 +21,6 @@ SRC_URI:addison = "git://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.gi
                    file://0002-arm64-dts-qcom-add-Addison-ramoops-console.patch \
                    file://addison-ramoops.cfg \
                    "
+
+ADDISON_DISPLAY ?= "0"
+SRC_URI:append:addison = "${@bb.utils.contains('ADDISON_DISPLAY', '1', ' file://0005-addison-add-opt-in-amoled-display.patch file://0006-drm-msm-mdp5-track-only-in-flight-command-frames.patch file://addison-display.cfg', '', d)}"

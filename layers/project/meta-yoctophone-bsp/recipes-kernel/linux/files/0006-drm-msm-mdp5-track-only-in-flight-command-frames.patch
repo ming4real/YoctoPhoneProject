@@ -1,0 +1,37 @@
+From: Yoctophone BSP <yoctophone@localhost>
+Subject: [PATCH] drm/msm/mdp5: wait only for submitted command-mode frames
+
+The MSM commit tail calls wait_flush both before and after the current
+flush. The first call can see the new command-mode state before MDP5 has
+kicked off any frame. Initialise the completion to the idle state.
+
+The plane helpers also flush disabled CRTCs. Do not arm the pingpong
+completion for these flushes because the disabled encoder cannot issue
+START. Keep waiting for the real pingpong interrupt on active updates.
+
+Upstream-Status: Pending
+---
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+@@ -824,9 +824,9 @@
+ 	 * It is better to request pending before FLUSH and START trigger
+ 	 * to make sure no pp_done irq missed.
+ 	 * This is safe because no pp_done will happen before SW trigger
+-	 * in command mode.
++	 * in command mode. An inactive CRTC will not kick off a frame.
+ 	 */
+-	if (mdp5_cstate->cmd_mode)
++	if (mdp5_cstate->cmd_mode && crtc->state->active)
+ 		request_pp_done_pending(crtc);
+ 
+ 	mdp5_crtc->flushed_mask = crtc_flush_all(crtc);
+@@ -1340,6 +1340,8 @@
+ 	spin_lock_init(&mdp5_crtc->lm_lock);
+ 	spin_lock_init(&mdp5_crtc->cursor.lock);
+ 	init_completion(&mdp5_crtc->pp_completion);
++	/* There is no outstanding command-mode transfer before the first flush. */
++	complete_all(&mdp5_crtc->pp_completion);
+ 
+ 	mdp5_crtc->vblank.irq = mdp5_crtc_vblank_irq;
+ 	mdp5_crtc->err.irq = mdp5_crtc_err_irq;

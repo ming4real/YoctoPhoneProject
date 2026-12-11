@@ -1,0 +1,11 @@
+header:
+  version: 18
+  includes:
+    - kas/addison.yaml
+
+distro: yoctophone-ram-display
+
+local_conf_header:
+  addison-display: |
+    ADDISON_DISPLAY = "1"
+    ADDISON_BOOT_BASENAME = "addison-display-boot"

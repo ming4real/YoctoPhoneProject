@@ -11,16 +11,18 @@ COMPATIBLE_MACHINE = "^addison$"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 DEPENDS = "dtc-native lz4-native"
 
+ADDISON_BOOT_BASENAME ?= "addison-boot"
+
 do_compile[depends] = "virtual/kernel:do_deploy ${INITRAMFS_IMAGE}:do_image_complete"
 do_compile() {
     nativepython3 ${UNPACKDIR}/addison-bootimg.py pack \
         ${DEPLOY_DIR_IMAGE}/Image.gz \
         ${DEPLOY_DIR_IMAGE}/${INITRAMFS_IMAGE_NAME}.cpio.gz \
         ${DEPLOY_DIR_IMAGE}/msm8953-motorola-addison.dtb \
-        addison-boot.img
+        ${ADDISON_BOOT_BASENAME}.img
 }
 
 do_deploy() {
-    install -m 0644 addison-boot.img addison-dt.img ${DEPLOYDIR}/
+    install -m 0644 ${ADDISON_BOOT_BASENAME}.img addison-dt.img ${DEPLOYDIR}/
 }
 addtask deploy after do_compile before do_build
