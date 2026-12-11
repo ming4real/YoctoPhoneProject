@@ -6,9 +6,69 @@
 | --- | --- | --- |
 | 1 · Mainline bring-up | `v0.1-bringup` | Linux 6.18.59 RAM boot on the Motorola Moto Z Play XT1635-02 (`addison`), a USB CDC ACM root shell, and ramoops console recovery across the tested reset into Fastboot. |
 | 2 · Native display | `v0.2-display` | Opt-in DRM/KMS scanout on the built-in panel. The operator confirmed colour bars before and after panel power cycles. Repeated atomic frame updates and three enable/disable cycles completed without MDP5 frame-completion timeouts, with ACM responsive. |
-| 3 · Touchscreen | Current branch | Synaptics S3508 via mainline RMI4 and evdev. The operator confirmed colour bars while `evtest` captured all four corners, independent two-finger updates and separate releases after display re-enable. ACM stayed responsive. |
+| 3 · Touchscreen | `a1feab1` | Synaptics S3508 via mainline RMI4 and evdev. Hardware testing confirmed colour bars, correct corner coordinates, independent two-finger updates and separate releases. The operator independently built, booted and passed the display and multitouch tests without Codex. |
 
 The images boot from RAM through the unlocked stock bootloader. Use `kas/addison.yaml` for the Milestone 1 baseline and `kas/addison-display.yaml` for the current display and touch image. The `v0.2-display` tag preserves the Milestone 2 display configuration. [Milestone 2 closeout](docs/addison-milestone-2.md) · [Display build and hardware procedure](docs/addison-display-test.md) · [Touchscreen implementation and evidence](docs/addison-touchscreen.md)
+
+## Build and manually validate Milestone 3
+
+The operator independently built commit `a1feab1`, booted the resulting image from RAM on the XT1635-02 and confirmed that the display and multitouch tests passed.
+
+From the repository root, build the display and touch image in the existing build directory.
+
+```sh
+KAS_BUILD_DIR="$PWD/build/addison-display" kas build kas/addison-display.yaml
+```
+
+If using the workspace's site cache settings, run `KAS_BUILD_DIR="$PWD/build/addison-display" kas build kas/addison-display.yaml:kas/local.yaml` instead.
+
+Enter Fastboot with Power + Volume Down. Verify the product is `addison`, then boot the image temporarily from RAM.
+
+```sh
+fastboot devices
+fastboot getvar product
+fastboot boot build/addison-display/tmp/deploy/images/addison/addison-display-boot.img
+```
+
+On the host, connect to the assigned ACM port and press Enter. Substitute the current port if it changes after a reconnect.
+
+```sh
+picocom --baud 115200 --flow n /dev/ttyACM0
+```
+
+At the handset's ACM shell, run the colour-bar test in the background. The tested IDs were connector 34, CRTC 65 and primary plane 35. Check them in the `modetest` listing and substitute the current IDs if they differ.
+
+```sh
+id
+modetest -M msm -c -p
+mkdir -p /tmp
+control=/tmp/addison-touch-bars
+mkfifo "$control"
+exec 3<>"$control"
+modetest -M msm -a -F smpte -s 34@65:1080x1920-60 \
+    -P 35@65:1080x1920@XR24 <&3 >/tmp/touch-bars.log 2>&1 &
+bars_pid=$!
+```
+
+Leave the bars visible and run `evtest` in the same shell. Use the event node listed for `Synaptics s3508sga` if it differs from `event0`.
+
+```sh
+cat /proc/bus/input/devices
+evtest /dev/input/event0
+```
+
+Tap the corners and centre, then move two fingers and lift them separately. Verify that the coordinates follow the tap locations and that each touch slot emits its own release. Press Ctrl-C to exit `evtest`. Clear the bars and check the ACM shell.
+
+```sh
+printf '\n' >&3
+wait "$bars_pid"
+exec 3>&-
+rm "$control"
+cat /tmp/touch-bars.log
+id
+```
+
+One RMI interrupt-read error, `Failed to read irqs, code=-6`, remains at display-off in the recorded hardware tests. Touch worked again after display re-enable. [Interrupt handling evidence](docs/addison-touchscreen.md#interrupt-handling)
 
 ## Build the Milestone 1 image
 
