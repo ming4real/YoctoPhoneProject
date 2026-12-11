@@ -1,0 +1,219 @@
+From: Yoctophone BSP <yoctophone@localhost>
+Subject: [PATCH] arm64: dts: qcom: enable Addison Synaptics RMI4 touch
+
+The Synaptics S3508 is on BLSP1 QUP3 at address 0x20. The display and
+touch controller share the GPIO32-controlled 3.2 V regulator, while
+touch VIO is wired directly to PM8953 L6. Let both drivers vote for
+the shared supply and use the panel-only VIO gate for splash detection.
+
+Upstream-Status: Pending
+---
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+--- a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
++++ b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+@@ -172,6 +172,67 @@
+ 	};
+ };
+ 
++/ {
++	vci_3p2: regulator-vci-3p2 {
++		compatible = "regulator-fixed";
++		regulator-name = "display-touch-vci";
++		regulator-min-microvolt = <3200000>;
++		regulator-max-microvolt = <3200000>;
++		vin-supply = <&vph_pwr>;
++		gpio = <&tlmm 32 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-boot-on;
++		startup-delay-us = <300>;
++	};
++};
++
++&i2c_3 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	touchscreen@20 {
++		compatible = "syna,rmi4-i2c";
++		reg = <0x20>;
++
++		interrupt-parent = <&tlmm>;
++		interrupts = <65 IRQ_TYPE_EDGE_FALLING>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&touch_reset &touch_irq>;
++
++		vdd-supply = <&vci_3p2>;
++		vio-supply = <&pm8953_l6>;
++		syna,startup-delay-ms = <500>;
++		syna,reset-delay-ms = <200>;
++
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		rmi4-f12@12 {
++			reg = <0x12>;
++			syna,sensor-type = <1>;
++		};
++	};
++};
++
++&tlmm {
++	touch_reset: touch-reset-state {
++		pins = "gpio64";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-up;
++		output-high;
++	};
++
++	touch_irq: touch-irq-state {
++		pins = "gpio65";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-up;
++		input-enable;
++	};
++};
++
+ &mdss {
+ 	status = "okay";
+ };
+@@ -185,7 +246,7 @@
+ 		compatible = "motorola,addison-smd549";
+ 		reg = <0>;
+ 		reset-gpios = <&tlmm 61 GPIO_ACTIVE_LOW>;
+-		vci-enable-gpios = <&tlmm 32 GPIO_ACTIVE_HIGH>;
++		vci-supply = <&vci_3p2>;
+ 		vio-enable-gpios = <&tlmm 33 GPIO_ACTIVE_HIGH>;
+ 		vio-supply = <&pm8953_l6>;
+ 		bias-supply = <&pmi8950_labibb>;
+diff --git a/drivers/gpu/drm/panel/panel-motorola-addison.c b/drivers/gpu/drm/panel/panel-motorola-addison.c
+--- a/drivers/gpu/drm/panel/panel-motorola-addison.c
++++ b/drivers/gpu/drm/panel/panel-motorola-addison.c
+@@ -15,9 +15,10 @@
+ struct addison_panel {
+ 	struct drm_panel panel;
+ 	struct mipi_dsi_device *dsi;
+-	struct gpio_desc *reset, *vci_enable, *vio_enable;
+-	struct regulator *vio, *bias;
++	struct gpio_desc *reset, *vio_enable;
++	struct regulator *vci, *vio, *bias;
+ 	bool bias_armed;
++	bool vci_held;
+ 	bool vio_held;
+ 	bool logic_on;
+ 	bool inherited_power;
+@@ -33,31 +34,21 @@
+ static int addison_prepare(struct drm_panel *panel)
+ {
+ 	struct addison_panel *ctx = to_addison(panel);
+-	int vci, vio, ret;
+-
+-	if (ctx->logic_on || ctx->bias_armed || ctx->vio_held)
++	int vio, ret;
++
++	if (ctx->logic_on || ctx->bias_armed || ctx->vci_held || ctx->vio_held)
+ 		return -EBUSY;
+ 
+-	/* Fastboot may hand off the panel with both logic gates enabled. */
+-	vci = gpiod_get_value_cansleep(ctx->vci_enable);
+-	if (vci < 0)
+-		return dev_err_probe(&ctx->dsi->dev, vci, "reading VCI gate failed\n");
++	/* The display-only VIO gate distinguishes splash from a touch VCI vote. */
+ 	vio = gpiod_get_value_cansleep(ctx->vio_enable);
+ 	if (vio < 0)
+ 		return dev_err_probe(&ctx->dsi->dev, vio, "reading VIO gate failed\n");
+-	if (vci != vio)
+-		return dev_err_probe(&ctx->dsi->dev, -EBUSY,
+-				     "unequal firmware logic gates (VCI=%d VIO=%d)\n",
+-				     vci, vio);
+-	ctx->inherited_power = vci;
++	ctx->inherited_power = vio;
+ 
+ 	if (!ctx->inherited_power) {
+ 		ret = gpiod_direction_output(ctx->reset, 1);
+ 		if (ret)
+ 			return ret;
+-		ret = gpiod_direction_output(ctx->vci_enable, 0);
+-		if (ret)
+-			return ret;
+ 		ret = gpiod_direction_output(ctx->vio_enable, 0);
+ 		if (ret)
+ 			return ret;
+@@ -68,20 +59,18 @@
+ 		return dev_err_probe(&ctx->dsi->dev, ret, "bias arm failed\n");
+ 	ctx->bias_armed = true;
+ 
+-	if (!ctx->inherited_power) {
+-		gpiod_set_value_cansleep(ctx->vci_enable, 1);
+-		usleep_range(1300, 1500); /* Switch startup + 1 ms panel delay */
+-	}
++	ret = regulator_enable(ctx->vci);
++	if (ret)
++		goto disable_bias;
++	ctx->vci_held = true;
++	if (!ctx->inherited_power)
++		usleep_range(1000, 1200);
+ 
+ 	ret = regulator_enable(ctx->vio);
+ 	if (ret) {
+-		if (!ctx->inherited_power) {
+-			gpiod_set_value_cansleep(ctx->vci_enable, 0);
+-			usleep_range(1000, 1200);
+-		}
+-		if (!regulator_disable(ctx->bias))
+-			ctx->bias_armed = false;
+-		return dev_err_probe(&ctx->dsi->dev, ret, "VIO enable failed\n");
++		if (!ctx->inherited_power && !regulator_disable(ctx->vci))
++			ctx->vci_held = false;
++		goto disable_bias;
+ 	}
+ 
+ 	ctx->vio_held = true;
+@@ -92,6 +81,11 @@
+ 	ctx->logic_on = true;
+ 
+ 	return 0;
++
++disable_bias:
++	if (!regulator_disable(ctx->bias))
++		ctx->bias_armed = false;
++	return dev_err_probe(&ctx->dsi->dev, ret, "panel supply enable failed\n");
+ }
+ 
+ static int addison_bias_ready(struct addison_panel *ctx)
+@@ -241,9 +235,15 @@
+ 		usleep_range(11000, 12000);
+ 		gpiod_set_value_cansleep(ctx->vio_enable, 0);
+ 		usleep_range(1000, 1200);
+-		gpiod_set_value_cansleep(ctx->vci_enable, 0);
++		ctx->logic_on = false;
++	}
++
++	if (ctx->vci_held) {
++		ret = regulator_disable(ctx->vci);
++		if (ret)
++			return ret;
++		ctx->vci_held = false;
+ 		usleep_range(1000, 1200);
+-		ctx->logic_on = false;
+ 	}
+ 
+ 	if (ctx->vio_held) {
+@@ -310,12 +310,12 @@
+ 	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_ASIS);
+ 	if (IS_ERR(ctx->reset))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->reset), "missing reset\n");
+-	ctx->vci_enable = devm_gpiod_get(dev, "vci-enable", GPIOD_ASIS);
+-	if (IS_ERR(ctx->vci_enable))
+-		return dev_err_probe(dev, PTR_ERR(ctx->vci_enable), "missing VCI gate\n");
+ 	ctx->vio_enable = devm_gpiod_get(dev, "vio-enable", GPIOD_ASIS);
+ 	if (IS_ERR(ctx->vio_enable))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->vio_enable), "missing VIO gate\n");
++	ctx->vci = devm_regulator_get(dev, "vci");
++	if (IS_ERR(ctx->vci))
++		return dev_err_probe(dev, PTR_ERR(ctx->vci), "missing VCI supply\n");
+ 	ctx->vio = devm_regulator_get(dev, "vio");
+ 	if (IS_ERR(ctx->vio))
+ 		return dev_err_probe(dev, PTR_ERR(ctx->vio), "missing VIO supply\n");

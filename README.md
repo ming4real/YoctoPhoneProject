@@ -2,12 +2,13 @@
 
 ## Project status
 
-| Milestone | Tag | Validated scope |
+| Milestone | Reference | Validated scope |
 | --- | --- | --- |
 | 1 · Mainline bring-up | `v0.1-bringup` | Linux 6.18.59 RAM boot on the Motorola Moto Z Play XT1635-02 (`addison`), a USB CDC ACM root shell, and ramoops console recovery across the tested reset into Fastboot. |
 | 2 · Native display | `v0.2-display` | Opt-in DRM/KMS scanout on the built-in panel. The operator confirmed colour bars before and after panel power cycles. Repeated atomic frame updates and three enable/disable cycles completed without MDP5 frame-completion timeouts, with ACM responsive. |
+| 3 · Touchscreen | Current branch | Synaptics S3508 via mainline RMI4 and evdev. The operator confirmed colour bars while `evtest` captured all four corners, independent two-finger updates and separate releases after display re-enable. ACM stayed responsive. |
 
-Both images boot from RAM through the unlocked stock bootloader. Use `kas/addison.yaml` for the Milestone 1 baseline and `kas/addison-display.yaml` for the Milestone 2 display image. [Milestone 2 closeout](docs/addison-milestone-2.md) · [Display build and hardware procedure](docs/addison-display-test.md)
+The images boot from RAM through the unlocked stock bootloader. Use `kas/addison.yaml` for the Milestone 1 baseline and `kas/addison-display.yaml` for the current display and touch image. The `v0.2-display` tag preserves the Milestone 2 display configuration. [Milestone 2 closeout](docs/addison-milestone-2.md) · [Display build and hardware procedure](docs/addison-display-test.md) · [Touchscreen implementation and evidence](docs/addison-touchscreen.md)
 
 ## Build the Milestone 1 image
 
@@ -76,7 +77,7 @@ The diagnostic rebuild reproduced the hardware-tested padded image byte for byte
 
 ## BSP limitations and upstream work
 
-- **Board support** is limited to the tested XT1635-02, USB 2.0 peripheral mode and the opt-in display path. Five QCDT board tuples are packaged, with hardware evidence from one handset. USB host and role switching, suspend and idle power, input, audio, radios and charging behavior remain unvalidated. Both RAM targets exclude internal storage and microSD access. [Display limitations](docs/addison-milestone-2.md#remaining-limitations)
+- **Board support** is limited to the tested XT1635-02, USB 2.0 peripheral mode and the opt-in display and touchscreen path. Five QCDT board tuples are packaged, with hardware evidence from one handset. USB host and role switching, suspend and idle power, other input devices, audio, radios and charging behavior remain unvalidated. Both RAM targets exclude internal storage and microSD access. [Display limitations](docs/addison-milestone-2.md#remaining-limitations) · [Touchscreen limitations](docs/addison-touchscreen.md#interrupt-handling)
 - **Addison DT and binding** describe PHY supplies, the USB switch, RAM reservations and GPIO exclusions for `<96 4>`, `<111 1>` and `<126 1>`. For upstream submission, split the binding and board DTS, run DT schema checks, and verify reservations against firmware behavior and additional board revisions. The precise source of the GPIO access faults is still unknown.
 - **Console-only ramoops** uses the downstream-compatible window `0xef020000 + 0x40000`. Mainline-to-mainline and earlier mainline-to-3.18 console recovery were observed. Cold power loss and other reset paths remain unverified. Confirm the reservation layout across firmware variants before proposing the node upstream.
 - **MSM8953 GCC** keeps `gcc_pcnoc_usb3_axi_clk` critical so the USB master gate can change state during both unused-clock cleanup and DWC3 probe. The patch preserves the clock topology and follows upstream review guidance. Reproduce the failure on another MSM8953 board and measure idle and suspend behavior before submitting the correction. [Upstream review](https://lkml.iu.edu/2310.2/10352.html)
