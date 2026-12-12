@@ -1,0 +1,17 @@
+header:
+  version: 18
+  includes:
+    - kas/addison-display.yaml
+
+distro: yoctophone-system
+target:
+  - addison-boot-image
+  - yoctophone-system-image
+
+local_conf_header:
+  addison-system: |
+    ADDISON_EMMC = "1"
+    ADDISON_ROOT_PARTLABEL = "system"
+    ADDISON_BOOT_BASENAME = "addison-system-boot"
+    IMAGE_ROOTFS_ALIGNMENT:pn-yoctophone-system-image = "4"
+    IMAGE_ROOTFS_MAXSIZE:pn-yoctophone-system-image = "4194304"

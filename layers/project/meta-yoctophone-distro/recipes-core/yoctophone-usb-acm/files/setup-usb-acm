@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+for attempt in $(seq 1 15); do
+    set -- /sys/class/udc/*
+    [ -e "$1" ] && break
+    sleep 1
+done
+[ -e "$1" ]
+udc=${1##*/}
+
+gadget=/sys/kernel/config/usb_gadget/yoctophone
+mkdir -p "$gadget"
+cd "$gadget"
+[ -z "$(cat UDC)" ] || exit 0
+printf '0x0525\n' >idVendor
+printf '0xa4a7\n' >idProduct
+printf '0x0200\n' >bcdUSB
+mkdir -p strings/0x409 configs/c.1 functions/acm.usb0
+printf 'Yoctophone USB console\n' >strings/0x409/product
+ln -sfn functions/acm.usb0 configs/c.1/acm.usb0
+printf '%s\n' "$udc" >UDC

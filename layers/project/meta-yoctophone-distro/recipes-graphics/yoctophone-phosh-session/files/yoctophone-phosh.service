@@ -1,0 +1,27 @@
+[Unit]
+Description=Yoctophone Phosh session
+After=systemd-user-sessions.service systemd-logind.service dbus.socket getty@tty1.service
+Wants=systemd-logind.service dbus.socket
+Conflicts=getty@tty1.service
+
+[Service]
+User=yoctophone
+PAMName=yoctophone-phosh
+TTYPath=/dev/tty1
+StandardInput=tty-fail
+StandardOutput=journal
+TTYReset=yes
+TTYVHangup=yes
+WorkingDirectory=~
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_DESKTOP=phosh
+Environment=XDG_CURRENT_DESKTOP=Phosh:GNOME
+Environment=LANG=C.UTF-8
+Environment=LIBSEAT_BACKEND=logind
+Environment=WLR_RENDERER=pixman
+ExecStart=/usr/bin/phosh-session
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

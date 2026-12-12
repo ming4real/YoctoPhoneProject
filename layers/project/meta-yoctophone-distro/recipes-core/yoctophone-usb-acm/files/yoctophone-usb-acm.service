@@ -1,0 +1,12 @@
+[Unit]
+Description=Yoctophone USB ACM gadget
+Requires=sys-kernel-config.mount
+After=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXECDIR@/setup-usb-acm
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

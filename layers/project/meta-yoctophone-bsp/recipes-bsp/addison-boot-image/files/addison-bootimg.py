@@ -181,14 +181,22 @@ def pack(kernel, ramdisk, dtb, output, cmdline=CMDLINE):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-unused-clocks", action="store_true", help="add clk_ignore_unused for diagnostics")
+    parser.add_argument("--root-partlabel", help="boot from this ext4 GPT partition instead of the RAM shell")
     commands = parser.add_subparsers(dest="command", required=True)
     pack_parser = commands.add_parser("pack")
     for name in ("kernel", "ramdisk", "dtb", "output"):
         pack_parser.add_argument(name, type=Path)
     commands.add_parser("inspect").add_argument("image", type=Path)
     args = parser.parse_args()
-    cmdline = CMDLINE + b" clk_ignore_unused" if args.keep_unused_clocks else CMDLINE
     try:
+        cmdline = CMDLINE
+        if args.root_partlabel:
+            label = args.root_partlabel
+            require(label.isascii() and all(char.isalnum() or char in "_-" for char in label),
+                    "invalid root partition label")
+            cmdline = f"root=PARTLABEL={label} rootwait rw rootfstype=ext4 loglevel=7".encode()
+        if args.keep_unused_clocks:
+            cmdline += b" clk_ignore_unused"
         if args.command == "pack":
             pack(args.kernel, args.ramdisk, args.dtb, args.output, cmdline)
         else:

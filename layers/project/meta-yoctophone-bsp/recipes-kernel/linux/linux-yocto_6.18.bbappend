@@ -24,3 +24,6 @@ SRC_URI:addison = "git://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.gi
 
 ADDISON_DISPLAY ?= "0"
 SRC_URI:append:addison = "${@bb.utils.contains('ADDISON_DISPLAY', '1', ' file://0005-addison-add-opt-in-amoled-display.patch file://0006-drm-msm-mdp5-track-only-in-flight-command-frames.patch file://0007-addison-enable-synaptics-rmi4-touch.patch file://addison-display.cfg', '', d)}"
+
+ADDISON_EMMC ?= "0"
+SRC_URI:append:addison = "${@bb.utils.contains('ADDISON_EMMC', '1', ' file://0008-arm64-dts-qcom-enable-addison-emmc.patch file://addison-system.cfg', '', d)}"

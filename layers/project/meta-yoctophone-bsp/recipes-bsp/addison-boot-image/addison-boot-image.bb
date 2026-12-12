@@ -12,14 +12,26 @@ PACKAGE_ARCH = "${MACHINE_ARCH}"
 DEPENDS = "dtc-native lz4-native"
 
 ADDISON_BOOT_BASENAME ?= "addison-boot"
+ADDISON_ROOT_PARTLABEL ?= ""
 
-do_compile[depends] = "virtual/kernel:do_deploy ${INITRAMFS_IMAGE}:do_image_complete"
+DEPENDS:append = "${@' cpio-native gzip-native' if d.getVar('ADDISON_ROOT_PARTLABEL') else ''}"
+do_compile[depends] = "virtual/kernel:do_deploy ${@d.getVar('INITRAMFS_IMAGE') + ':do_image_complete' if not d.getVar('ADDISON_ROOT_PARTLABEL') else ''}"
 do_compile() {
-    nativepython3 ${UNPACKDIR}/addison-bootimg.py pack \
-        ${DEPLOY_DIR_IMAGE}/Image.gz \
-        ${DEPLOY_DIR_IMAGE}/${INITRAMFS_IMAGE_NAME}.cpio.gz \
-        ${DEPLOY_DIR_IMAGE}/msm8953-motorola-addison.dtb \
-        ${ADDISON_BOOT_BASENAME}.img
+    if [ -n "${ADDISON_ROOT_PARTLABEL}" ]; then
+        # Motorola Fastboot expects a ramdisk payload. The empty archive
+        # leaves root discovery and mounting to the kernel.
+        cpio --quiet -o -H newc </dev/null > empty.cpio
+        gzip -n -c empty.cpio > empty.cpio.gz
+        set -- --root-partlabel "${ADDISON_ROOT_PARTLABEL}"
+        ramdisk=empty.cpio.gz
+    else
+        set --
+        ramdisk="${DEPLOY_DIR_IMAGE}/${INITRAMFS_IMAGE_NAME}.cpio.gz"
+    fi
+
+    nativepython3 ${UNPACKDIR}/addison-bootimg.py "$@" pack \
+        ${DEPLOY_DIR_IMAGE}/Image.gz "$ramdisk" \
+        ${DEPLOY_DIR_IMAGE}/msm8953-motorola-addison.dtb ${ADDISON_BOOT_BASENAME}.img
 }
 
 do_deploy() {

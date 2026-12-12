@@ -1,0 +1,35 @@
+From: Yoctophone BSP <yoctophone@localhost>
+Subject: [PATCH] arm64: dts: qcom: enable Addison internal eMMC
+
+The stock Addison DT supplies SDCC1 from PM8953 L8 at 2.9 V
+and L5 at 1.8 V. Use these rails for the persistent boot target.
+
+Upstream-Status: Pending
+---
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+--- a/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
++++ b/arch/arm64/boot/dts/qcom/msm8953-motorola-addison.dts
+@@ -270,3 +270,23 @@
+ 	vcca-supply = <&pm8953_l3>;
+ 	status = "okay";
+ };
++
++&rpm_requests {
++	regulators {
++		pm8953_l5: l5 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++		};
++
++		pm8953_l8: l8 {
++			regulator-min-microvolt = <2900000>;
++			regulator-max-microvolt = <2900000>;
++		};
++	};
++};
++
++&sdhc_1 {
++	vmmc-supply = <&pm8953_l8>;
++	vqmmc-supply = <&pm8953_l5>;
++	status = "okay";
++};

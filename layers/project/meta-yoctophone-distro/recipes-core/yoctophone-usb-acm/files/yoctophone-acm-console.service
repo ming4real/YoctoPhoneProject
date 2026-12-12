@@ -1,0 +1,12 @@
+[Unit]
+Description=Yoctophone USB development shell
+Requires=yoctophone-usb-acm.service
+After=yoctophone-usb-acm.service
+
+[Service]
+ExecStart=/sbin/agetty --autologin root --noclear ttyGS0 115200 vt102
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

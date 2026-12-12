@@ -1,0 +1,24 @@
+header:
+  version: 18
+  includes:
+    - kas/addison-system.yaml
+
+repos:
+  meta-openembedded:
+    layers:
+      meta-gnome:
+  meta-wayland:
+    url: https://codeberg.org/flk/meta-wayland
+    branch: wrynose
+    commit: 2b97daa23e0e612a087ea54b150bd0b8e0ff9378
+    path: layers/third-party/meta-wayland
+
+local_conf_header:
+  yoctophone-phosh: |
+    YOCTOPHONE_UI = "yoctophone-phosh-session"
+    DISTRO_FEATURES:append = " wayland opengl polkit alsa pulseaudio gobject-introspection-data"
+    PACKAGECONFIG:remove:pn-mesa = "gallium-llvm vulkan"
+    PACKAGECONFIG:remove:pn-mesa-native = "libclc gallium-llvm intel amd nouveau svga virtio vulkan"
+    PACKAGECONFIG:remove:pn-evolution-data-server = "goa oauth"
+    DEPENDS:append:pn-phosh = " modemmanager"
+    RDEPENDS:phosh:remove:pn-phosh = "calls"
